@@ -1,6 +1,8 @@
-// Document model + the team's Word template -> .docx. The template keeps its styles, headers, footers, cover and page setup.
+// Document model + a Word layout -> .docx. The layout keeps its styles, headers, footers, cover and page setup.
+// The app always uses the fixed layout of builtin.ts; the engine also accepts any other Word file.
 import type JSZip from 'jszip'
-import { builtinTemplate } from './builtin'
+import { codeBox } from '../openapi/design'
+import { builtinTemplate, CLASSIFICATION } from './builtin'
 import { parseInline, plainText, type Run } from './inline'
 import { eachBlock, type Align, type Block, type Cell, type Direction, type ListItem, type ListType, type WordDocument } from './model'
 import { firstDirection } from './read'
@@ -8,7 +10,6 @@ import { attr, copyXml, escapeXml, find, kid, kids, on, openWord, PACKAGE_RELS, 
 
 export type Placement = 'auto' | 'replace' | 'append'
 export interface RenderOptions { placement: Placement; tableLook: string; frontMatter?: boolean }
-export interface TemplateInfo { placeholders: string[]; tableLooks: { id: string; label: string }[]; hasCover: boolean; placement: string }
 
 const OFFICE = 'application/vnd.openxmlformats-officedocument.wordprocessingml'
 const CONTENT = /^\s*\{\{\s*content\s*\}\}\s*$/i
@@ -234,21 +235,6 @@ class Template {
 const texts = (paragraph: Element) => find(paragraph, 't').filter((node) => { let up = node.parentElement; while (up && up.localName !== 'p') up = up.parentElement; return up === paragraph })
 const hasContent = (block: Element) => ['t', 'drawing', 'pict', 'object', 'tbl', 'br'].some((name) => block.localName === name || find(block, name).some((node) => name !== 't' || node.textContent?.trim())) || block.localName === 'tbl'
 
-export async function inspectTemplate(bytes: ArrayBuffer | Uint8Array | null, name: string, placement: Placement = 'auto'): Promise<TemplateInfo> {
-  const template = await Template.open(bytes ?? await builtinTemplate(), name)
-  const placeholders = new Set<string>()
-  for (const document of [template.document, ...await headerParts(template)]) for (const paragraph of find(document, 'p')) {
-    for (const match of texts(paragraph).map((node) => node.textContent).join('').matchAll(PLACEHOLDER)) if (normal(match[1]) !== 'content') placeholders.add(match[1])
-  }
-  const plan = template.plan(placement), samples = template.sampleTables().slice(0, 5)
-  return {
-    placeholders: [...placeholders], hasCover: plan.kept.some((block) => find(block, 't').some((node) => node.textContent?.trim())), placement: plan.label,
-    tableLooks: [
-      ...samples.map((table, index) => ({ id: `sample:${index}`, label: `Like the template's table "${find(kids(table, 'tr')[0], 't').map((node) => node.textContent).join(' ').trim().slice(0, 40) || index + 1}"` })),
-      ...template.tableStyles().map((style) => ({ id: `style:${attr(style, 'styleId')}`, label: `Style: ${val(style, 'name')}` })),
-    ],
-  }
-}
 async function headerParts(template: Template): Promise<Document[]> {
   const documents: Document[] = []
   for (const rel of (await readRels(template.zip, template.main)).values()) {
@@ -419,6 +405,7 @@ class Writer {
     return `<w:p>${ordered('pPr', properties, PARAGRAPH_ORDER)}<w:r><w:drawing>${inline}</w:drawing></w:r></w:p>`
   }
   pageHeight = 20
+  boxed = false
   normal(context: Context): Props {
     return context.part && context.look ? { ...context.look[context.part].paragraph } : this.bodyStyle ? { pStyle: element('pStyle', { val: this.bodyStyle }) } : {}
   }
@@ -488,7 +475,9 @@ class Writer {
       case 'list': return this.list(block.items, block.type, block.start ?? 1, 0)
       case 'table': return this.table(block, context)
       case 'image': return this.picture(block, context)
+      case 'xml': return block.xml
       case 'code': {
+        if (this.boxed && !context.nested) return codeBox(block.text, context.width) + '<w:p><w:pPr><w:spacing w:before="0" w:after="80"/></w:pPr></w:p>'
         const style = ['Code', 'Code Block', 'Source Code', 'HTML Preformatted'].map((name) => this.template.style(name)).find(Boolean)
         const lines = block.text.split('\n').map((line) => line.replace(/\t/g, '    '))
         const run: Props = style ? {} : { rFonts: '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>', sz: '<w:sz w:val="18"/>', szCs: '<w:szCs w:val="18"/>', noProof: '<w:noProof/>' }
@@ -641,16 +630,27 @@ function setProperties(core: Document | undefined, custom: Document | undefined,
 const TYPED_NUMBER = /^\d+(?:\.\d+)*[.)]?\s+(?=\S)/
 
 export async function renderWord(word: WordDocument, templateBytes: ArrayBuffer | Uint8Array | null, templateName: string, options: RenderOptions): Promise<{ bytes: Uint8Array<ArrayBuffer>; notices: string[] }> {
-  const template = await Template.open(templateBytes ?? await builtinTemplate(), templateName)
+  const fixed = !templateBytes
+  if (fixed) word = { ...word, frontMatter: word.frontMatter.filter((block) => !['toc', 'pageBreak'].includes(block.kind) && !(block.kind === 'paragraph' && /^(?:title|toc heading)$/i.test(block.style ?? ''))) }
+  if (fixed && word.frontMatter.length) word.frontMatter.push({ kind: 'pageBreak' })
+  const field = (name: string) => Object.entries(word.fields).find(([key]) => normal(key) === name)?.[1] ?? ''
+  const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' })
+  const template = await Template.open(templateBytes ?? await builtinTemplate({
+    title: word.title || 'Document', version: field('version'), classification: field('classification') || CLASSIFICATION,
+    contents: !word.cover && word.content.filter((block) => block.kind === 'heading').length > 2,
+    label: field('coverlabel') || word.cover?.label, module: word.cover?.module, text: field('covertext') || (word.cover?.text ?? field('subject')),
+    rows: word.cover?.rows.map(([name, value]) => [name, value || today]) ?? [['Author', field('author')], ['Date', today]],
+  }), templateName)
   const { document, body, zip } = template
   const plan = template.plan(options.placement)
   const hasCover = plan.kept.some((block) => find(block, 't').some((node) => node.textContent?.trim()))
-  const includeFront = options.frontMatter ?? !hasCover
+  const includeFront = options.frontMatter ?? (fixed || !hasCover)
   if (word.frontMatter.length && !includeFront) template.notices.add(`The template's own cover was used, so the ${word.frontMatter.length} block(s) before the first heading (front_matter or change log) were not added.`)
   const blocks = structuredClone([...(includeFront ? word.frontMatter : []), ...word.content]) as Block[]
 
   const writer = new Writer(template, word, options.tableLook, blocks)
   writer.learnLists()
+  writer.boxed = fixed
 
   // The template's body text may use its own style instead of Normal.
   const counts = new Map<string, number>()
@@ -741,7 +741,8 @@ export async function renderWord(word: WordDocument, templateBytes: ArrayBuffer 
   placed.remove()
   for (const name of missing) template.notices.add(`The template asks for {{${name}}}; add "${name}: ..." under fields in the YAML.`)
 
-  if (refreshContents(template)) {
+  const contents = refreshContents(template), pages = find(body, 'instrText').some((node) => /\bPAGEREF\b/.test(node.textContent ?? ''))
+  if (contents || pages) {
     const path = [...(await readRels(zip, template.main)).values()].find((rel) => rel.type === 'settings')?.target
     const settings = path ? await readPart(zip, path) : template.addPart('settings.xml', 'settings', `<w:settings xmlns:w="${W}"/>`).document
     if (settings && !kid(settings.documentElement, 'updateFields')) {
@@ -749,7 +750,7 @@ export async function renderWord(word: WordDocument, templateBytes: ArrayBuffer 
       settings.documentElement.insertBefore(template.fragment(settings, '<w:updateFields w:val="true"/>')[0], kids(settings.documentElement).find((entry) => after.includes(entry.localName)) ?? null)
       if (path) template.changed.set(path, settings)
     }
-    template.notices.add('When Word asks to update the fields in this document, choose Yes: that fills in the page numbers of the contents list.')
+    template.notices.add('When Word asks to update the fields in this document, choose Yes: that fills in the page numbers.')
   }
   const corePath = paths('core-properties'), customPath = paths('custom-properties')
   const core = await readPart(zip, corePath), custom = await readPart(zip, customPath)

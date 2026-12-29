@@ -3,7 +3,7 @@
 A local-first team workspace converting Mermaid sequence diagrams and ER
 diagrams into native, editable Microsoft Visio `.vsdx` files, and Visio ERDs
 into the LLD field description (Word) or a conceptual diagram (Visio). It also
-converts Word documents to editable YAML and YAML back to Word with your own template. Visio is not required for conversion;
+converts Word documents to editable YAML and YAML back to Word in the team's fixed layout. Visio is not required for conversion;
 Microsoft Visio is required to edit downloaded files in Visio.
 
 ## Run Locally
@@ -348,7 +348,7 @@ template's own diagram is never read out.
 ## Word → YAML and YAML → Word
 
 **Word → YAML** turns an existing `.docx` into readable YAML to work on;
-**YAML → Word** writes it back as a `.docx` with your own Word template. Both run
+**YAML → Word** writes it back as a `.docx` in the team's layout. Both run
 in the browser (`src/wordyaml/`): no upload, no AI.
 
 1. **Word → YAML**: open a `.docx`. Headings, paragraphs, bold/italic/underline,
@@ -357,8 +357,7 @@ in the browser (`src/wordyaml/`): no upload, no AI.
    sections and Arabic text are kept. With pictures the download is a ZIP
    (`.yaml` + `media/`), or one YAML file with the pictures inside it.
 2. Edit the YAML in the app (**Edit and convert**) or in any editor.
-3. **YAML → Word**: open the YAML or ZIP, choose the template once (it is remembered
-   in this browser only, IndexedDB) and select **Download Word**.
+3. **YAML → Word**: open the YAML or ZIP and select **Download Word**.
 
 ```yaml
 format: word-yaml/1
@@ -383,34 +382,29 @@ content:
 
 Mistakes are reported with their line number. Values stay as typed (`1.10`, `007`).
 
-**How the template is used**
-
-- Its styles, header, footer, page setup, cover and numbering are kept. Content
-  replaces a `{{content}}` paragraph if there is one; otherwise everything from
-  the template's first heading on is treated as sample text and replaced.
-- `{{title}}`, `{{date}}` and `{{any field}}` are filled in the body, headers and
-  footers, as are Title/Subject/Author content controls and document-property fields.
-- Tables copy the look of the template's first sample table; bullets, numbers and
-  the body text style are also taken from its sample text.
-- Contents lists show the new headings. Word asks to update fields on opening:
-  choose **Yes** to get the page numbers.
-- `front_matter` (everything before the document's first heading) is skipped when
-  the template has its own cover; a checkbox includes it.
+**The Word layout is fixed** (`src/wordyaml/builtin.ts` and `src/openapi/design.ts`); no
+template can be uploaded. Every document gets the same cover, header, footer with
+classification, headings and tables. `fields` sets what the cover shows: `Version`,
+`author`, `classification` (default `Ejada Internal Use Only`), `coverLabel`, `coverText`.
+Word asks to update fields on opening: choose **Yes** to get the page numbers.
+API documents also get the change tracker, the API index and one card per API.
+Samples are always laid out as request or status line, headers and indented JSON; a
+missing comma or bracket is corrected and reported.
 
 **API definition cards → OpenAPI.** When the Word document holds API definition cards
 (tables with API Name, End Point, request/response elements, samples and error codes),
 Word → YAML produces **OpenAPI 3.0.3** (`src/openapi/`) for Swagger, Postman or a gateway;
 the **Format** list switches back to the document YAML. YAML → Word recognises `openapi:`
-files, also ones not made here, and writes one card per operation with your template.
+files, also ones not made here, and writes one card per operation.
 Card details without a place in OpenAPI are kept in `x-` fields (`x-user-story`, `x-usage`
 for conditional fields, `x-error-codes`, `x-change-log`, `x-card-order` ...). Problems in the
-source, such as sample JSON that is not valid or an end point listed twice, are reported.
+source, such as sample JSON that cannot be read or an end point listed twice, are reported.
 
 **Limits, reported in the app when they apply**: headers/footers and comments are not
 converted; tracked changes are accepted; text boxes move into the flow; footnotes become
 `[Note: ...]`; equations become plain text; charts, SmartArt and shapes without text are
 left out; embedded Visio/Excel objects keep only their picture. Empty paragraphs are
-dropped. Old `.doc`, password-protected and macro-enabled template files are refused.
+dropped. Old `.doc`, and password-protected files are refused.
 Limit: 50 MB per file.
 
 ## Privacy And Hosting
@@ -454,10 +448,10 @@ nonblank images, desktop/mobile layouts and the ER sample download. Mermaid is
 pinned because its sequence and ER DBs are version-specific. KaTeX is overridden to patched 0.18.2;
 rerun tests when updating these dependencies.
 
-Latest results (Node 22.23): 124 committed unit tests (sequence, ER,
+Latest results (Node 22.23): 127 committed unit tests (sequence, ER,
 ERD → Word, ERD → Conceptual, Word ↔ YAML and OpenAPI) plus 3 local Billing ERD acceptance tests (the
 `schema.expected.json` comparison is skipped until that golden file is added),
-lint, `tsc -b` and `vite build` all pass; the 23 browser workflows (2 of them use the local Billing ERD), including
+lint, `tsc -b` and `vite build` all pass; the 22 browser workflows (2 of them use the local Billing ERD), including
 a check that no request leaves the app, pass in Chrome (Edge was not available
 for these runs). The `yaml` package was added for
 Word ↔ YAML.

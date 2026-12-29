@@ -5,13 +5,6 @@ main > .wy-options { padding: 10px 14px; border: 1px solid var(--line); backgrou
 .wy-options input { width: 15px; height: 15px; flex-shrink: 0; accent-color: var(--green); }
 .wy-options select { min-width: 0; max-width: 300px; height: 32px; padding: 0 6px; border: 1px solid #cbd5cf; border-radius: 4px; background: #fff; font: inherit; }
 .wy-options select:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
-.wy-template { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px; border: 1px solid var(--line); background: #fff; }
-.wy-template-head { display: flex; align-items: center; gap: 12px; }
-.wy-template-head > svg { flex-shrink: 0; color: var(--green); }
-.wy-template-head > div { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
-.wy-template-head p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
-.wy-placeholders { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; color: var(--muted); font-size: 12px; }
-.wy-placeholders code { padding: 0 5px; border-radius: 3px; background: #eef3f0; color: var(--ink); overflow-wrap: anywhere; }
 .wy-status { padding-bottom: 12px; }
 .wy-notices { margin-bottom: 12px; padding: 10px 14px; border: 1px solid #ecd9a8; background: #fff8e6; font-size: 12px; }
 .wy-notices h2 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 13px; font-weight: 650; }
@@ -21,7 +14,5 @@ main > .wy-options { padding: 10px 14px; border: 1px solid var(--line); backgrou
 
 @media (max-width: 760px) {
   .wy-actions .primary { grid-column: 1 / -1; }
-  .wy-template-head { flex-wrap: wrap; }
-  .wy-template-head > div { flex-basis: calc(100% - 40px); }
   .wy-options label { max-width: 100%; }
 }

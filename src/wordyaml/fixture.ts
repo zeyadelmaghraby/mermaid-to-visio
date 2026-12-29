@@ -1,8 +1,9 @@
 // Synthetic documents for the tests: no customer text.
 import JSZip from 'jszip'
-import { builtinTemplate } from './builtin'
+import { builtinTemplate, type CoverData } from './builtin'
 import { R, W } from './xml'
 
+export const COVER: CoverData = { title: '{{title}}', version: '', classification: '', rows: [], contents: false }
 export const PIXEL = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (character) => character.charCodeAt(0))
 
 export const SAMPLE_YAML = `format: word-yaml/1
@@ -77,7 +78,7 @@ const p = (text: string, properties = '') => `<w:p>${properties && `<w:pPr>${pro
 
 // A company-style template: split {{title}}, numbered headings, a stale contents list, a sample table and a landscape annex.
 export async function sampleTemplate(change: (document: string) => string = (document) => document): Promise<Uint8Array> {
-  const zip = await JSZip.loadAsync(await builtinTemplate())
+  const zip = await JSZip.loadAsync(await builtinTemplate(COVER))
   const cell = (text: string, fill: string, run = '') => `<w:tc><w:tcPr><w:tcW w:w="4500" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="${fill}"/></w:tcPr><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr>${run}</w:rPr><w:t>${text}</w:t></w:r></w:p></w:tc>`
   const section = (wide: boolean) => `<w:sectPr><w:headerReference w:type="default" r:id="rId3"/><w:pgSz w:w="${wide ? 16838 : 11906}" w:h="${wide ? 11906 : 16838}"${wide ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="1000" w:right="1000" w:bottom="1000" w:left="1000" w:header="500" w:footer="500" w:gutter="0"/></w:sectPr>`
   zip.file('word/document.xml', change(`${HEAD}<w:document xmlns:w="${W}" xmlns:r="${R}"><w:body>

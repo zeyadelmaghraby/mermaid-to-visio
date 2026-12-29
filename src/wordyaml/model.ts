@@ -17,14 +17,17 @@ export type Block =
   | { kind: 'toc'; value: string }
   | { kind: 'pageBreak' }
   | { kind: 'orientation'; value: 'portrait' | 'landscape' }
-export interface WordDocument { title: string; fields: Record<string, string>; frontMatter: Block[]; content: Block[]; images: Map<string, Uint8Array> }
+  | { kind: 'xml'; xml: string } // drawn by the API card layout; never read from or written to YAML
+// What the cover shows besides the title.
+export interface Cover { label?: string; module?: string; text?: string; rows: [string, string][] }
+export interface WordDocument { title: string; fields: Record<string, string>; frontMatter: Block[]; content: Block[]; images: Map<string, Uint8Array>; cover?: Cover }
 
 // ---------------------------------------------------------------- YAML out
 const HELP = ` Edit the text below, then load this file in "YAML → Word".
  In any text: **bold**, *italic*, <u>underline</u>, [link](https://...). Write \\* for a plain asterisk.
  Blocks: heading + level, paragraph, list (type: bullet | number | outline | letter | roman),
  table (rows), image, code, toc, page_break, orientation (portrait | landscape).
- front_matter is everything before the first heading (cover, revision table); your template normally supplies it.`
+ front_matter is everything before the first heading (cover, revision table); the Word layout has its own cover.`
 
 const cm = (value: number) => `${Math.round(value * 100) / 100}cm`
 const defined = (entry: Record<string, unknown>) => Object.fromEntries(Object.entries(entry).filter(([, value]) => value !== undefined))
@@ -45,6 +48,7 @@ function blockOut(block: Block): unknown {
     case 'toc': return { toc: block.value }
     case 'pageBreak': return { page_break: true }
     case 'orientation': return { orientation: block.value }
+    case 'xml': return { page_break: true }
   }
 }
 

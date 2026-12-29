@@ -4,8 +4,8 @@ import JSZip from 'jszip'
 import { formatInline, parseInline, type Run } from './inline'
 import { readYaml, writeYaml, type Block, type WordDocument } from './model'
 import { readWord } from './read'
-import { inspectTemplate, renderWord } from './write'
-import { PIXEL, SAMPLE_YAML, sampleTemplate } from './fixture'
+import { renderWord } from './write'
+import { COVER, PIXEL, SAMPLE_YAML, sampleTemplate } from './fixture'
 import { builtinTemplate } from './builtin'
 import { parseXml, W } from './xml'
 
@@ -15,7 +15,7 @@ const part = async (bytes: Uint8Array, name = 'word/document.xml') => (await JSZ
 const text = (xml: string) => Array.from(parseXml(xml, 'test').getElementsByTagNameNS(W, 'p')).map((paragraph) => Array.from(paragraph.getElementsByTagNameNS(W, 't')).map((node) => node.textContent).join(''))
 // Replaces the body of the plain layout, to test reading hand-written Word XML.
 const wordWith = async (body: string, parts: Record<string, string> = {}) => {
-  const zip = await JSZip.loadAsync(await builtinTemplate())
+  const zip = await JSZip.loadAsync(await builtinTemplate(COVER))
   zip.file('word/document.xml', `<w:document xmlns:w="${W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><w:body>${body}</w:body></w:document>`)
   for (const [name, content] of Object.entries(parts)) zip.file(name, content)
   return zip.generateAsync({ type: 'uint8array' })
@@ -74,16 +74,15 @@ describe('YAML', () => {
 describe('Word → YAML', () => {
   it('returns the same document after YAML → Word → YAML', async () => {
     const word = sample()
-    const { bytes } = await render(word, null, { placement: 'replace' })
+    const { bytes } = await render(word)
     const result = await readWord(bytes, 'out.docx', { keepColors: true })
     // Only names that belong to the template or the package differ: table style, caption style and picture file.
     const neutral = (blocks: Block[]) => blocks.map((block) => (block.kind === 'table' ? { ...block, style: undefined } : block.kind === 'image' ? { ...block, src: '' } : block.kind === 'paragraph' ? { ...block, style: block.style?.toLowerCase() } : block))
     expect(neutral(result.document.content)).toEqual(neutral(word.content))
-    expect(result.document.title, 'the title shown on the cover wins').toBe('Billing Service')
+    expect(result.document.title).toBe(word.title)
+    expect(result.document.fields).toMatchObject({ Version: '1.10', author: 'Design Team', classification: 'Ejada Internal Use Only' })
+    expect(result.document.frontMatter).toMatchObject([{ kind: 'table', rows: (word.frontMatter[1] as Extract<Block, { kind: 'table' }>).rows }])
     expect([...result.document.images.values()]).toEqual([PIXEL])
-    // The cover table picks up measured widths; its text is unchanged.
-    expect(result.document.frontMatter[0]).toEqual(word.frontMatter[0])
-    expect(result.document.frontMatter[1]).toMatchObject({ rows: (word.frontMatter[1] as Extract<Block, { kind: 'table' }>).rows })
   })
   it('accepts tracked insertions, drops deletions and says so', async () => {
     const { blocks, notices } = await read(`<w:p>${run('keep ')}<w:ins>${run('new')}</w:ins><w:del><w:r><w:delText>old</w:delText></w:r></w:del></w:p>`)
@@ -158,12 +157,5 @@ describe('YAML → Word with a template', () => {
     const { bytes, notices } = await render(word), ids = [...(await part(bytes)).matchAll(/<w:numId w:val="(\d+)"/g)].map((match) => match[1])
     expect(new Set(ids).size).toBe(2)
     expect(notices.join()).toMatch(/none\.png was not found/)
-  })
-  it('describes a template before it is used', async () => {
-    const info = await inspectTemplate(await sampleTemplate(), 'template.docx')
-    expect(info.placeholders).toEqual(['title', 'Version', 'owner'])
-    expect(info.placement).toContain('Sample heading')
-    expect(info.tableLooks.map((look) => look.label)).toEqual(['Like the template\'s table "Name Value"', 'Style: Report Table'])
-    await expect(inspectTemplate(await sampleTemplate(), 'macro.dotm')).rejects.toThrow(/macros/)
   })
 })

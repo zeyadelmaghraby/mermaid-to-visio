@@ -1,5 +1,6 @@
 // "items[i]/status/id | Integer($int64) | - | R" rows <-> OpenAPI schemas.
 import type { Row } from './cards'
+import { Num } from './sample'
 
 export interface Schema {
   type?: string; format?: string; title?: string; description?: string; minLength?: number; maxLength?: number; minimum?: number; maximum?: number
@@ -7,7 +8,9 @@ export interface Schema {
   example?: unknown; allOf?: Schema[]; 'x-data-type'?: string; 'x-allowed-values'?: string; 'x-usage'?: string
 }
 
-const compact = (text: string) => text.toLowerCase().replace(/[\s$]/g, '')
+const compact = (text: string) => text.toLowerCase().replace(/[\s$]/g, '').replace(/–/g, ',')
+// decimal(20, 2) -> Decimal (20,2)
+export const pretty = (text: string) => text.trim().replace(/\s+/g, ' ').replace(/^(\w+)\s*\(\s*([^)]*?)\s*\)$/, (_, name: string, size: string) => `${name} (${size.replace(/\s*,\s*/g, ',')})`).replace(/^./, (first) => first.toUpperCase())
 export function typeSchema(source: string): Schema {
   const text = compact(source)
   const list = /^(?:list|array)(?:of|\[|<)(.+?)[\]>]?$/.exec(text)
@@ -30,19 +33,20 @@ export function typeSchema(source: string): Schema {
   if (text && compact(typeText(base)) !== text) {
     // Pure spelling differences (Datetime, int64 written three ways) are normalised; real detail is kept.
     const same = /^(?:integer\((?:int)?(?:32|64)\)|integer\(int(?:32|64)\)|long|(?:string\()?date-?time\)?|string\((?:uuid|guid)\)|uuid|guid|array|arrayofobjects)$/.test(text)
-    if (!same) base['x-data-type'] = source.replace(/\s+/g, ' ').trim()
+    if (!same) base['x-data-type'] = pretty(source)
   }
   return base
 }
 export function typeText(schema: Schema): string {
-  if (schema['x-data-type']) return schema['x-data-type']
+  if (schema['x-data-type']) return pretty(schema['x-data-type'])
   switch (schema.type) {
-    case 'integer': return schema.format ? `integer($${schema.format})` : 'integer'
-    case 'number': return 'decimal'
-    case 'array': return schema.items && schema.items.type !== 'object' && !schema.items.properties && schema.items.type ? `list[${typeText(schema.items)}]` : 'list'
-    case 'string': return schema.format === 'uuid' ? 'string(UUID)' : schema.format === 'date-time' ? 'datetime' : schema.format === 'date' ? 'date' : schema.format === 'binary' ? 'file'
-      : schema.maxLength !== undefined ? `string(${schema.minLength !== undefined ? `${schema.minLength},` : ''}${schema.maxLength})` : 'string'
-    default: return schema.type ?? (schema.properties ? 'object' : '')
+    case 'integer': return schema.format ? `Integer (${schema.format})` : 'Integer'
+    case 'number': return 'Decimal'
+    case 'array': return schema.items && schema.items.type !== 'object' && !schema.items.properties && schema.items.type ? `List [${typeText(schema.items)}]` : 'List'
+    case 'string': return schema.format === 'uuid' ? 'String (UUID)' : schema.format === 'date-time' ? 'DateTime' : schema.format === 'date' ? 'Date' : schema.format === 'binary' ? 'File'
+      : schema.maxLength !== undefined ? `String (${schema.minLength !== undefined ? `${schema.minLength}–` : ''}${schema.maxLength})` : 'String'
+    case 'boolean': return 'Boolean'
+    default: return schema.type === 'object' || schema.properties ? 'Object' : schema.type ?? ''
   }
 }
 
@@ -65,17 +69,17 @@ export function applyAllowed(schema: Schema, source: string): Schema {
     const names = tokens.every((token) => /^[A-Za-z][\w-]*$/.test(token)) && !/^[yMdHhms]+$/i.test(text) && !/^string$/i.test(text) && !/^ex\b/i.test(text)
     if (names) return { ...schema, enum: [...new Set(tokens)], ...(fallback ? { default: fallback } : {}) }
   }
-  return { ...schema, 'x-allowed-values': text }
+  return { ...schema, 'x-allowed-values': text.replace(/\s+/g, ' ') }
 }
 export function allowedText(schema: Schema): string {
   if (schema['x-allowed-values']) return schema['x-allowed-values']
   if (schema.enum) return schema.enum.map((value) => `${value}${value === schema.default ? ' (default)' : ''}`).join(', ')
   if (schema.exclusiveMinimum && schema.minimum !== undefined) return `Greater than ${schema.minimum}${schema.exclusiveMaximum && schema.maximum !== undefined ? ` and less than ${schema.maximum}` : ''}`
-  if (schema.minimum !== undefined && schema.maximum !== undefined) return `${schema.minimum}-${schema.maximum}`
+  if (schema.minimum !== undefined && schema.maximum !== undefined) return `${schema.minimum}–${schema.maximum}`
   return schema.minimum !== undefined ? `Min: ${schema.minimum}` : schema.maximum !== undefined ? `Max: ${schema.maximum}` : ''
 }
 export const isRequired = (usage: string) => /^(?:r|m|yes|required|mandatory)$/i.test(usage.trim())
-export const usageDetail = (usage: string) => (usage && !/^(?:r|m|o|yes|no|required|mandatory|optional)$/i.test(usage.trim()) ? { 'x-usage': usage.trim() } : {})
+export const usageDetail = (usage: string) => (usage && !/^(?:r|m|o|yes|no|required|mandatory|optional)$/i.test(usage.trim()) ? { 'x-usage': usage.trim().replace(/\s+/g, ' ') } : {})
 export const rowSchema = (row: Row): Schema => {
   const { 'x-data-type': dataType, ...schema } = applyAllowed(typeSchema(row.type), row.allowed)
   return { ...schema, ...(row.description ? { description: row.description } : {}), ...(dataType ? { 'x-data-type': dataType } : {}), ...usageDetail(row.usage) }
@@ -108,7 +112,8 @@ export function rowsToSchema(rows: Row[], report: (message: string) => void): Sc
   const build = (node: Node): Schema => {
     const own = node.row ? rowSchema(node.row) : {}
     if (node.array || own.type === 'array') {
-      const item = node.item ? rowSchema(node.item) : own.items ?? {}
+      // The card has a row for the list item itself ("items[i]"): its usage marks that the row is wanted again.
+      const item = node.item ? { ...rowSchema(node.item), 'x-usage': node.item.usage || 'O' } : own.items ?? {}
       return { ...own, type: 'array', items: node.children.size ? object(node, item) : Object.keys(item).length ? item : { type: 'object' } }
     }
     return node.children.size ? object(node, own) : own
@@ -124,7 +129,7 @@ export function schemaToRows(schema: Schema, resolve: (schema: Schema) => Schema
   return Object.entries(whole.properties ?? {}).flatMap(([name, value]) => {
     const property = merged(resolve(value), resolve), item = property.type === 'array' ? merged(resolve(property.items ?? {}), resolve) : undefined
     const row: Row = { name: prefix + name, type: typeText(item ? { ...property, items: item } : property), allowed: allowedText(property), usage: property['x-usage'] ?? (whole.required?.includes(name) ? 'R' : 'O'), description: property.description ?? '' }
-    const itemRow: Row[] = item?.description ? [{ name: `${prefix}${name}[i]`, type: typeText(item), allowed: allowedText(item), usage: item['x-usage'] ?? '', description: item.description }] : []
+    const itemRow: Row[] = item && (item.description || item['x-usage']) ? [{ name: `${prefix}${name}[i]`, type: typeText(item), allowed: allowedText(item), usage: item['x-usage'] ?? 'O', description: item.description ?? '' }] : []
     return [row, ...itemRow, ...(item ? schemaToRows(item, resolve, `${prefix}${name}[i]/`, path) : property.properties ? schemaToRows(property, resolve, `${prefix}${name}/`, path) : [])]
   })
 }
@@ -132,6 +137,7 @@ const merged = (schema: Schema, resolve: (schema: Schema) => Schema): Schema => 
 
 export function inferSchema(value: unknown): Schema {
   if (Array.isArray(value)) return { type: 'array', items: value.length ? inferSchema(value[0]) : { type: 'object' } }
+  if (value instanceof Num) return { type: 'number' }
   if (value && typeof value === 'object') return { type: 'object', properties: Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, inferSchema(entry)])) }
   return { type: typeof value === 'number' ? 'number' : typeof value === 'boolean' ? 'boolean' : 'string' }
 }

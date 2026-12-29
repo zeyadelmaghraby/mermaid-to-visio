@@ -1,9 +1,11 @@
 // API cards <-> OpenAPI 3.0.3 YAML. Card details that OpenAPI has no place for travel in x- fields, so Word can be rebuilt.
-import { LineCounter, parseDocument, stringify } from 'yaml'
+import { isPair, isScalar, LineCounter, parseDocument, stringify, visit } from 'yaml'
 import { plainText } from '../wordyaml/inline'
 import { readYaml, writeYaml, type Block, type WordDocument } from '../wordyaml/model'
-import { cellText, emptyCard, readCards, writeCards, type Card, type Row } from './cards'
-import { allowedText, inferSchema, isRequired, rowSchema, rowsToSchema, schemaToRows, typeText, type Schema } from './schema'
+import { cellText, emptyCard, readCards, type Card, type Row } from './cards'
+import { drawApiDocument } from './design'
+import { formatJson, formatSample, layoutSample, Num, numberFromSource, numberNode, readSample, STATUS } from './sample'
+import { allowedText, inferSchema, isRequired, pretty as prettyType, rowSchema, rowsToSchema, schemaToRows, typeText, type Schema } from './schema'
 
 type Json = Record<string, unknown>
 interface Parameter { $ref?: string; name: string; in: string; required?: boolean; description?: string; schema?: Schema; 'x-usage'?: string }
@@ -14,20 +16,9 @@ interface Operation extends Json {
   responses?: Record<string, Response>; security?: unknown[]; servers?: { url: string }[]
 }
 const METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options']
-const STATUS: Record<string, string> = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 409: 'Conflict', 422: 'Unprocessable Entity', 429: 'Too Many Requests', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable' }
 const JSON_TYPE = 'application/json'
 const compactObject = <Value extends object>(value: Value) => Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined && entry !== '' && !(Array.isArray(entry) && !entry.length))) as Value
 
-const trimKeys = (_: string, value: unknown) => (value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key.trim(), entry])) : value)
-
-// Samples typed in Word carry curly quotes and trailing commas; anything worse is kept as text and reported.
-export function parseSample(text: string): { status?: string; json?: unknown; broken?: string; plain: boolean } {
-  const status = /HTTP\/[\d.]+\s+(\d{3})/i.exec(text)?.[1], start = text.search(/[{[]\s*(?:["“{[}\]]|$)/m)
-  if (start < 0) return { status, plain: true }
-  const source = text.slice(start).replace(/[“”]/g, '"').replace(/,(\s*[}\]])/g, '$1').replace(/^\s*\*\s*|\s*\*\s*$/g, '')
-  if (/:\s*-?\d{16,}/.test(source)) return { status, plain: false, broken: 'a number too long for JSON tools' }
-  try { return { status, json: JSON.parse(source, trimKeys), plain: false } } catch (failure) { return { status, plain: false, broken: failure instanceof Error ? failure.message.replace(/\s*\(line.*$/, '') : 'invalid JSON' } }
-}
 const errorStatus = (code: string) => { const digits = /(\d{6})\s*$/.exec(code)?.[1] ?? ''; return [digits.slice(0, 3), digits.slice(3)].find((part) => part in STATUS || /^[45]0\d$/.test(part)) }
 
 function camel(text: string) {
@@ -75,37 +66,40 @@ export function cardsToOpenApi(word: WordDocument): { yaml: string; notices: str
     for (const row of card.query) if (!parameters.some((entry) => entry.in === 'query' && entry.name === row.name)) add('query', row)
 
     // ---- request body
-    let requestBody: Operation['requestBody'], sampleRequest: string | undefined = card.sampleRequest || undefined
+    let requestBody: Operation['requestBody'], sampleRequest: string | undefined = card.sampleRequest ? formatSample(card.sampleRequest) : undefined
     if (card.body.length) {
       const media: Media = { schema: rowsToSchema(card.body, note) }
       if (card.sampleRequest) {
-        const sample = parseSample(card.sampleRequest)
-        if (sample.json !== undefined) { media.example = sample.json; if (/^[{[]/.test(card.sampleRequest)) sampleRequest = undefined } else if (sample.broken) note(`the sample request is not valid JSON (${sample.broken}); it was kept as text.`)
+        const sample = readSample(card.sampleRequest)
+        if (sample.repaired) note(REPAIRED('sample request'))
+        if (sample.json !== undefined) { media.example = sample.json; if (!sample.head.length) sampleRequest = undefined } else if (sample.broken) note(`the sample request is not valid JSON (${sample.broken}); it was kept as text.`)
       }
       requestBody = { required: true, content: { [JSON_TYPE]: media } }
     }
 
     // ---- responses
-    const responses: Record<string, Response> = {}, success = parseSample(card.sampleSuccess), code = success.status ?? '200'
+    const responses: Record<string, Response> = {}, success = readSample(card.sampleSuccess), code = success.status ?? '200'
     const contentType = card.responseHeaders.find(([name]) => /^content-type$/i.test(name))?.[1].split(';')[0].trim() || JSON_TYPE
     const headers = Object.fromEntries(card.responseHeaders.filter(([name]) => !/^content-type$/i.test(name)).map(([name, value]) => [name, { schema: { type: 'string' }, example: value }]))
     const media: Media = {}
     if (!/json/i.test(contentType)) {
       const file = card.response[0]
-      media.schema = compactObject({ type: 'string', format: 'binary', title: file?.name.replace(/^\//, ''), description: file?.description, 'x-data-type': file && file.type.toLowerCase() !== 'file' ? file.type : undefined })
+      media.schema = compactObject({ type: 'string', format: 'binary', title: file?.name, description: file?.description, 'x-data-type': file && file.type.toLowerCase() !== 'file' ? prettyType(file.type) : undefined })
       if (card.response.length > 1) note('only the first response element of a file download was kept.')
     } else if (card.response.length) media.schema = rowsToSchema(card.response, note)
+    if (success.repaired) note(REPAIRED('sample success response'))
     if (success.json !== undefined) media.example = success.json
     else if (success.broken) note(`the sample success response is not valid JSON (${success.broken}); it was kept as text.`)
-    responses[code] = compactObject({ description: STATUS[code] ?? 'Success', headers: Object.keys(headers).length ? headers : undefined, content: Object.keys(media).length ? { [contentType]: media } : undefined, 'x-sample': card.sampleSuccess && success.json === undefined ? card.sampleSuccess : undefined })
+    responses[code] = compactObject({ description: STATUS[code] ?? 'Success', headers: Object.keys(headers).length ? headers : undefined, content: Object.keys(media).length ? { [contentType]: media } : undefined, 'x-sample': card.sampleSuccess && success.json === undefined ? layoutSample(success.head, success.rest) : undefined })
     for (const error of card.errors) {
-      const status = errorStatus(error.code) ?? 'default'
+      const status = errorStatus(error.code) ?? (error.status || 'default')
       const response = responses[status] ??= { description: STATUS[status] ?? 'Error', 'x-error-codes': [] }
-      if (!response['x-error-codes']?.some((known) => known.code === error.code && known.message === error.message)) (response['x-error-codes'] ??= []).push(error)
+      if (!response['x-error-codes']?.some((known) => known.code === error.code && known.message === error.message)) (response['x-error-codes'] ??= []).push({ code: error.code, message: error.message })
     }
     for (const text of card.sampleErrors) {
-      const sample = parseSample(text), reported = /"code"\s*:\s*"([^"]+)"/.exec(text)?.[1] ?? '', status = errorStatus(reported) ?? sample.status ?? 'default'
+      const sample = readSample(text), reported = /"code"\s*:\s*"([^"]+)"/.exec(text)?.[1] ?? '', status = errorStatus(reported) ?? sample.status ?? 'default'
       const response = responses[status] ??= { description: STATUS[status] ?? 'Error' }
+      if (sample.repaired) note(REPAIRED('sample error response'))
       if (sample.json !== undefined && !response.content) { const inferred = inferSchema(sample.json)
         // The most complete error sample describes the error format.
         if (!errorSchema || JSON.stringify(inferred).length > JSON.stringify(errorSchema).length) errorSchema = inferred
@@ -168,15 +162,17 @@ export function cardsToOpenApi(word: WordDocument): { yaml: string; notices: str
   })
   const lost = frontMatter.filter((block) => block.kind === 'image' || (block.kind === 'paragraph' && block.style?.toLowerCase() !== 'title' && !/^change (?:tracker|log|history)$/i.test(tidyText(block.text))))
   if (lost.length) notices.push(`Cover: ${lost.length} text or picture block(s) before the first heading have no place in OpenAPI and were left out.`)
+  const fields = Object.fromEntries(Object.entries(word.fields).filter(([name]) => !/^version$/i.test(name)))
   const document = compactObject({
     openapi: '3.0.3', info: compactObject({ title: word.title || 'API', version: Object.entries(word.fields).find(([name]) => /^version$/i.test(name))?.[1] ?? '1.0.0' }),
-    'x-fields': Object.keys(word.fields).length ? word.fields : undefined, 'x-change-log': changeLog,
+    'x-fields': Object.keys(fields).length ? fields : undefined, 'x-change-log': changeLog,
     servers: [server(main)], tags: tagNames.map((name) => ({ name })),
     paths, 'x-duplicate-operations': duplicates, components: Object.keys(components).length ? components : undefined, 'x-card-order': order,
     'x-appendix': appendix.length ? plainBlocks(appendix) : undefined,
   })
-  return { yaml: stringify(document, { lineWidth: 0, aliasDuplicateObjects: false }), notices, count: cards.length }
+  return { yaml: stringify(document, (_: unknown, value: unknown) => (value instanceof Num ? numberNode(value) : value), { lineWidth: 0, aliasDuplicateObjects: false }), notices, count: cards.length }
 }
+const REPAIRED = (what: string) => `the ${what} had a missing comma or bracket; it was corrected.`
 const tidyText = (text: string) => plainText(text).trim()
 
 // Text outside the cards keeps the document format, without the colours of the old layout.
@@ -198,6 +194,11 @@ export const isOpenApi = (source: string) => /^\s*["']?(?:openapi|swagger)["']?\
 export function openApiToWord(source: string): WordDocument & { apiCount: number } {
   const lines = new LineCounter(), parsed = parseDocument(source.replace(/^\uFEFF/, ''), { lineCounter: lines, prettyErrors: false })
   if (parsed.errors.length) throw new Error(parsed.errors.slice(0, 5).map((error) => `Line ${lines.linePos(error.pos[0]).line}: ${error.message}`).join('\n'))
+  // Samples keep the spelling of their numbers (50.0, 250.50).
+  visit(parsed, { Scalar(key, node, path) {
+    const exact = key !== 'key' && typeof node.value === 'number' && path.some((parent) => isPair(parent) && isScalar(parent.key) && /^(?:example|value)$/.test(String(parent.key.value))) ? numberFromSource(node.source) : undefined
+    if (exact instanceof Num) node.value = exact
+  } })
   const root = parsed.toJS() as Json & { info?: { title?: string; version?: unknown }; paths?: Record<string, Json>; servers?: { url: string }[] }
   if (!/^3\./.test(String(root.openapi ?? ''))) throw new Error('Only OpenAPI 3 files can be converted. Swagger 2 files can be upgraded in the Swagger Editor (Edit → Convert to OpenAPI 3).')
   if (!root.paths || typeof root.paths !== 'object') throw new Error('The OpenAPI file needs a "paths:" section.')
@@ -213,7 +214,7 @@ export function openApiToWord(source: string): WordDocument & { apiCount: number
     throw new Error('The file has references that point to each other in a circle.')
   }
   const text = (value: unknown) => (value === undefined || value === null ? '' : String(value))
-  const pretty = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value, null, 2))
+  const pretty = (value: unknown) => (typeof value === 'string' ? value : formatJson(value))
   const media = (content: Record<string, Media> | undefined) => { const [type, value] = Object.entries(content ?? {})[0] ?? []; return { type, value } }
   const exampleOf = (value: (Media & { examples?: Record<string, { value?: unknown }> }) | undefined) => value?.example ?? resolve(Object.values(value?.examples ?? {})[0])?.value
 
@@ -229,19 +230,21 @@ export function openApiToWord(source: string): WordDocument & { apiCount: number
       else if (parameter.in === 'query') card.query.push(row)
     }
     const security = operation.security ?? (root.security as unknown[] | undefined), schemes = (root.components as { securitySchemes?: Record<string, { type?: string; scheme?: string; description?: string }> } | undefined)?.securitySchemes ?? {}
-    for (const key of Object.keys((security?.[0] ?? {}) as Json)) if (schemes[key]?.type === 'http' || schemes[key]?.type === 'oauth2') card.headers.push({ name: 'Authorization', type: '', allowed: schemes[key].scheme === 'basic' ? 'Basic credentials' : 'Bearer token', usage: 'R', description: schemes[key].description ?? '' })
+    for (const key of Object.keys((security?.[0] ?? {}) as Json)) if (schemes[key]?.type === 'http' || schemes[key]?.type === 'oauth2') card.headers.splice(card.headers.findIndex((row) => /^idempotency/i.test(row.name)) >>> 0, 0, { name: 'Authorization', type: '', allowed: schemes[key].scheme === 'basic' ? 'Basic credentials' : 'Bearer token', usage: 'R', description: schemes[key].description ?? '' })
     const body = media(resolve(operation.requestBody)?.content), bodyExample = exampleOf(body.value)
     if (body.value?.schema) card.body = schemaToRows(body.value.schema, resolve)
-    card.sampleRequest = text(operation['x-sample-request']) || (bodyExample === undefined ? '' : pretty(bodyExample))
+    card.sampleRequest = operation['x-sample-request'] ? formatSample(text(operation['x-sample-request'])) : (bodyExample === undefined ? '' : pretty(bodyExample))
     for (const [status, value] of Object.entries(operation.responses ?? {})) {
-      const response = resolve(value), content = media(response.content), example = exampleOf(content.value), sample = [response['x-sample'], example === undefined ? '' : `HTTP/1.1 ${status} ${STATUS[status] ?? ''}`.trim() + `\n${pretty(example)}`].filter(Boolean) as string[]
+      const response = resolve(value), content = media(response.content), example = exampleOf(content.value), type = content.type ?? JSON_TYPE
+      const first = `HTTP/1.1 ${/^\d/.test(status) ? status : '500'} ${STATUS[status] ?? ''}`.trim(), head = [first, `Content-Type: ${type}${type === JSON_TYPE && /^[23]/.test(status) ? '; charset=UTF-8' : ''}`]
+      const sample = [response['x-sample'] ? formatSample(text(response['x-sample']), head) : '', example === undefined ? '' : layoutSample(head, pretty(example))].filter(Boolean)
       if (/^[23]/.test(status)) {
-        const type = content.type ?? JSON_TYPE, schema = resolve(content.value?.schema ?? {})
-        if (!card.responseHeaders.length) card.responseHeaders = [['Content-Type', type === JSON_TYPE ? `${JSON_TYPE}; charset=UTF-8` : type], ...Object.entries(response.headers ?? {}).map(([header, entry]): [string, string] => [header, text(resolve(entry).example) || typeText(resolve(resolve(entry).schema ?? {}))])]
+        const schema = resolve(content.value?.schema ?? {})
+        if (!card.responseHeaders.length) card.responseHeaders = [...(content.type ? [['Content-Type', type === JSON_TYPE ? `${JSON_TYPE}; charset=UTF-8` : type] as [string, string]] : []), ...Object.entries(response.headers ?? {}).map(([header, entry]): [string, string] => [header, text(resolve(entry).example) || typeText(resolve(resolve(entry).schema ?? {}))])]
         if (!card.response.length) card.response = schema.format === 'binary' ? [{ name: schema.title ?? 'File', type: typeText(schema), allowed: '', usage: 'R', description: schema.description ?? '' }] : schemaToRows(schema, resolve)
         if (sample.length && !card.sampleSuccess) card.sampleSuccess = sample.join('\n\n')
       } else {
-        card.errors.push(...(response['x-error-codes'] ?? [{ code: status, message: text(response.description) }]).map((error) => ({ code: text(error.code), message: text(error.message) })))
+        card.errors.push(...(response['x-error-codes'] ?? [{ code: status, message: text(response.description) }]).map((error) => ({ code: text(error.code), message: text(error.message), status: /^\d/.test(status) ? status : '' })))
         card.sampleErrors.push(...sample)
       }
     }
@@ -255,10 +258,14 @@ export function openApiToWord(source: string): WordDocument & { apiCount: number
   entries.sort((left, right) => position(left.operation) - position(right.operation))
 
   const log = (root['x-change-log'] as Json[]) ?? [], names = [...new Set(log.flatMap((entry) => Object.keys(entry)))]
+  const count = entries.length, title = text(root.info?.title), last = log.map((entry) => text(entry.date)).filter(Boolean).pop()
   const label = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (first) => first.toUpperCase())
-  const escape = (value: string) => value.replace(/[*\\]/g, '\\$&')
-  const frontMatter: Block[] = log.length ? [{ kind: 'paragraph', text: '**Change Tracker**' }, { kind: 'table', headerRows: 1, widths: names.map((name) => (/description|change/i.test(name) ? 50 : 20)), rows: [names.map((name) => ({ text: label(name) })), ...log.map((entry) => names.map((name) => ({ text: escape(text(entry[name])) })))] }] : []
   const appendix = root['x-appendix'] ? readYaml(stringify({ content: root['x-appendix'] }, { lineWidth: 0, aliasDuplicateObjects: false })).content : []
   const fields = Object.fromEntries(Object.entries((root['x-fields'] as Json) ?? {}).map(([key, value]) => [key, text(value)]))
-  return { title: text(root.info?.title), fields: { Version: text(root.info?.version), ...fields }, frontMatter, content: [...writeCards(entries.map((entry) => entry.card)), ...appendix], images: new Map(), apiCount: entries.length }
+  const subject = title.replace(/\s*API(?:\s+Definition(?:\s+Cards?)?)?\s*$/i, '').trim() || title
+  return {
+    title, fields: { ...fields, Version: text(root.info?.version) }, frontMatter: [], images: new Map(), apiCount: count,
+    content: drawApiDocument({ cards: entries.map((entry) => entry.card), changeLog: log.map((entry) => names.map((name) => text(entry[name]))), changeColumns: names.map(label), appendix }),
+    cover: { module: subject, text: `API specification for the ${subject} module, generated from the OpenAPI definition.`, rows: [['Last change', last ?? ''], ['APIs', String(count)], ['OpenAPI', text(root.openapi)]] },
+  }
 }

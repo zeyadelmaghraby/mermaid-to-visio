@@ -377,6 +377,12 @@ class WordReader {
 
   table(table: Element): Block {
     const rows = [...this.children(table)].filter((node) => node.localName === 'tr' && !kid(kid(node, 'trPr'), 'del'))
+    // A frame around monospaced lines is a code block.
+    const only = rows.length === 1 ? [...this.children(rows[0])].filter((node) => node.localName === 'tc') : []
+    if (only.length === 1 && find(only[0], 'rFonts').some((font) => MONO.test(attr(font, 'ascii') ?? ''))) {
+      const code = this.blocks(only[0])
+      if (code.length === 1 && code[0].kind === 'code') return code[0]
+    }
     const properties = kid(table, 'tblPr'), look = kid(properties, 'tblLook')
     const layout = rows.map((row) => {
       const cells: { element: Element | null; at: number; span: number; merge?: string }[] = []
@@ -483,6 +489,10 @@ export async function readWord(bytes: ArrayBuffer | Uint8Array, name: string, op
     if (orientation.value === 'landscape') content.unshift({ ...orientation })
   }
 
+  // The cover of our own layout is drawn again on the way back; only its values are kept.
+  const facts = new Map(frontMatter.flatMap((block) => (block.kind === 'table' && block.rows.every((row) => row.length === 2) ? block.rows.map((row) => [plainText(row[0].text ?? '').toLowerCase(), plainText(row[1].text ?? '')] as const) : [])))
+  const own = facts.has('classification'), coverText = frontMatter.filter((block) => block.kind === 'paragraph').map((block) => ({ text: plainText((block as { text: string }).text), title: (block as { style?: string }).style?.toLowerCase() === 'title' }))
+
   const packageRels = [...(await readRels(zip, '')).values()]
   const core = await readPart(zip, packageRels.find((rel) => rel.type === 'core-properties')?.target)
   const custom = await readPart(zip, packageRels.find((rel) => rel.type === 'custom-properties')?.target)
@@ -493,13 +503,21 @@ export async function readWord(bytes: ArrayBuffer | Uint8Array, name: string, op
     if (key && value && !/^(?:MSIP_|_|ClassificationContentMarking|Order$|ContentTypeId|MediaService|TaxKeyword|xd_)/i.test(key)) fields[key] = value
   }
   const titleBlock = blocks.find((block) => block.kind === 'paragraph' && block.style?.toLowerCase() === 'title')
+  if (own) {
+    const at = coverText.findIndex((entry) => entry.title)
+    // What follows the cover, such as a revision table, belongs to the document; the contents list is made anew.
+    const end = frontMatter.findIndex((block) => block.kind === 'table' && block.rows.some((row) => /^classification$/i.test(plainText(row[0].text ?? ''))))
+    const kept = frontMatter.slice(end + 1).filter((block) => block.kind !== 'toc' && block.kind !== 'pageBreak' && !(block.kind === 'paragraph' && /^toc heading$/i.test(block.style ?? '')))
+    frontMatter.splice(0, frontMatter.length, ...kept)
+    for (const [name, value] of [['Version', facts.get('document version')], ['classification', facts.get('classification')], ['coverLabel', coverText[at - 1]?.text], ['coverText', at < 0 ? undefined : coverText[at + 1]?.text]]) if (name && value) fields[name] = value
+  }
   const title = (titleBlock?.kind === 'paragraph' ? plainText(titleBlock.text).replace(/\s+/g, ' ').trim() : '')
     || (core ? kids(core.documentElement, 'title')[0]?.textContent?.trim() : '') || name.replace(/\.[^.]+$/, '')
 
   const relTypes = [...reader.rels.values()].map((rel) => rel.type)
   const comments = relTypes.includes('comments') ? await reader.part('comments') : undefined
   if (comments && kids(comments.documentElement).length) reader.note('Comments were left out.')
-  if (relTypes.includes('header') || relTypes.includes('footer')) reader.note('Headers and footers were left out: they come from your template.')
+  if (relTypes.includes('header') || relTypes.includes('footer')) reader.note('Headers and footers were left out: the Word layout has its own.')
   const notices = [...reader.notices].map(([message, count]) => (count > 1 && /^(?:A|An) /.test(message) ? `${message} (${count} times)` : message))
   return { document: { title, fields, frontMatter, content, images: reader.images }, notices }
 }
