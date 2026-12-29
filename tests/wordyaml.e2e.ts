@@ -1,6 +1,7 @@
 import { test as base, expect, type Page, type TestInfo } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import JSZip from 'jszip'
+import { CARD_YAML } from '../src/openapi/fixture'
 import { PIXEL, SAMPLE_YAML, sampleTemplate } from '../src/wordyaml/fixture'
 
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -107,3 +108,23 @@ for (const width of [320, 390, 1024]) {
     }
   })
 }
+
+test('an API card document becomes OpenAPI and returns to Word', async ({ page }, testInfo) => {
+  await open(page, 'YAML → Word')
+  await page.getByLabel('YAML file').setInputFiles({ name: 'Library.yaml', mimeType: 'text/yaml', buffer: Buffer.from(CARD_YAML) })
+  const cards = await save(page, 'Download Word', testInfo)
+  await page.getByRole('button', { name: 'Word → YAML', exact: true }).click()
+  await page.getByLabel('Word document file').setInputFiles({ name: 'Library.docx', mimeType: DOCX, buffer: cards.buffer })
+  const yaml = page.getByLabel('Converted YAML')
+  await expect(yaml).toHaveValue(/^openapi: 3\.0\.3\n/)
+  await expect(page.getByText('OpenAPI 3.0 / 3 APIs')).toBeVisible()
+  await shot(page, testInfo, 'openapi.png')
+  await page.getByLabel('Format').selectOption('document')
+  await expect(yaml).toHaveValue(/format: word-yaml\/1/)
+  await page.getByLabel('Format').selectOption('openapi')
+  await page.getByRole('button', { name: 'Edit and convert', exact: true }).click()
+  await expect(page.getByText('OpenAPI / 3 APIs')).toBeVisible()
+  const word = await body((await save(page, 'Download Word', testInfo)).buffer)
+  expect(word).toContain('API Definition Card')
+  expect(word).toContain('LIB:E400031')
+})

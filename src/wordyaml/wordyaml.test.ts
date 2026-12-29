@@ -124,7 +124,7 @@ describe('YAML → Word with a template', () => {
     expect(lines[1]).toBe('Owner: {{owner}}')
     expect(notices.join()).toMatch(/asks for \{\{owner\}\}/)
     expect(lines.join('\n')).not.toMatch(/Sample|Stale|Annex/)
-    expect(notices.join()).toMatch(/1? ?2 block\(s\) under front_matter were not added/)
+    expect(notices.join()).toMatch(/1? ?2 block\(s\) before the first heading/)
     // Contents list shows the new headings (levels 1-2 of this template).
     expect(lines.slice(2, 5)).toEqual(['Introduction', 'Data', 'End'])
     expect(await part(bytes, 'word/settings.xml')).toMatch(/<w:updateFields w:val="true"\/><w:compat>/)

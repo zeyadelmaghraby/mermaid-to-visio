@@ -397,6 +397,15 @@ Mistakes are reported with their line number. Values stay as typed (`1.10`, `007
 - `front_matter` (everything before the document's first heading) is skipped when
   the template has its own cover; a checkbox includes it.
 
+**API definition cards → OpenAPI.** When the Word document holds API definition cards
+(tables with API Name, End Point, request/response elements, samples and error codes),
+Word → YAML produces **OpenAPI 3.0.3** (`src/openapi/`) for Swagger, Postman or a gateway;
+the **Format** list switches back to the document YAML. YAML → Word recognises `openapi:`
+files, also ones not made here, and writes one card per operation with your template.
+Card details without a place in OpenAPI are kept in `x-` fields (`x-user-story`, `x-usage`
+for conditional fields, `x-error-codes`, `x-change-log`, `x-card-order` ...). Problems in the
+source, such as sample JSON that is not valid or an end point listed twice, are reported.
+
 **Limits, reported in the app when they apply**: headers/footers and comments are not
 converted; tracked changes are accepted; text boxes move into the flow; footnotes become
 `[Note: ...]`; equations become plain text; charts, SmartArt and shapes without text are
@@ -445,10 +454,10 @@ nonblank images, desktop/mobile layouts and the ER sample download. Mermaid is
 pinned because its sequence and ER DBs are version-specific. KaTeX is overridden to patched 0.18.2;
 rerun tests when updating these dependencies.
 
-Latest results (Node 22.23): 117 committed unit tests (sequence, ER,
-ERD → Word, ERD → Conceptual and Word ↔ YAML) plus 3 local Billing ERD acceptance tests (the
+Latest results (Node 22.23): 124 committed unit tests (sequence, ER,
+ERD → Word, ERD → Conceptual, Word ↔ YAML and OpenAPI) plus 3 local Billing ERD acceptance tests (the
 `schema.expected.json` comparison is skipped until that golden file is added),
-lint, `tsc -b` and `vite build` all pass; the 22 browser workflows (2 of them use the local Billing ERD), including
+lint, `tsc -b` and `vite build` all pass; the 23 browser workflows (2 of them use the local Billing ERD), including
 a check that no request leaves the app, pass in Chrome (Edge was not available
 for these runs). The `yaml` package was added for
 Word ↔ YAML.

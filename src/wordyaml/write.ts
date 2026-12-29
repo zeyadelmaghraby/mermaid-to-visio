@@ -646,7 +646,7 @@ export async function renderWord(word: WordDocument, templateBytes: ArrayBuffer 
   const plan = template.plan(options.placement)
   const hasCover = plan.kept.some((block) => find(block, 't').some((node) => node.textContent?.trim()))
   const includeFront = options.frontMatter ?? !hasCover
-  if (word.frontMatter.length && !includeFront) template.notices.add(`The template's own cover was used, so the ${word.frontMatter.length} block(s) under front_matter were not added.`)
+  if (word.frontMatter.length && !includeFront) template.notices.add(`The template's own cover was used, so the ${word.frontMatter.length} block(s) before the first heading (front_matter or change log) were not added.`)
   const blocks = structuredClone([...(includeFront ? word.frontMatter : []), ...word.content]) as Block[]
 
   const writer = new Writer(template, word, options.tableLook, blocks)

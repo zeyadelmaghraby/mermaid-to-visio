@@ -3,6 +3,7 @@ import { ArrowDownToLine, Check, CircleAlert, Code2, FileInput, FileText, Loader
 import { download, errorText, fileStem } from '../shared/files'
 import { openBundle, REPLACE_YAML, zipBundle, type YamlBundle } from './bundle'
 import { eachBlock, readYaml } from './model'
+import { isOpenApi, openApiToWord } from '../openapi/openapi'
 import { YAML_SAMPLE } from './sample'
 import { forgetTemplate, loadTemplate, saveTemplate, type SavedTemplate } from './store'
 import { Notices } from './WordToYamlWorkspace'
@@ -11,6 +12,8 @@ import { DOCX_LIMIT, DOCX_MIME } from './xml'
 import './wordyaml.css'
 
 const START: YamlBundle = { yaml: YAML_SAMPLE, images: new Map(), name: 'Sample document' }
+
+const readSource = (source: string) => (isOpenApi(source) ? openApiToWord(source) : { ...readYaml(source), apiCount: 0 })
 
 export default function YamlToWordWorkspace({ incoming, unsaved }: { incoming: YamlBundle | null; unsaved: RefObject<boolean> }) {
   const [bundle, setBundle] = useState<YamlBundle>(incoming ?? START)
@@ -42,7 +45,7 @@ export default function YamlToWordWorkspace({ incoming, unsaved }: { incoming: Y
   }, [describe])
 
   const yaml = useDeferredValue(bundle.yaml)
-  const check = useMemo(() => { try { return { word: readYaml(yaml), problem: '' } } catch (failure) { return { word: null, problem: errorText(failure) } } }, [yaml])
+  const check = useMemo(() => { try { return { word: readSource(yaml), problem: '' } } catch (failure) { return { word: null, problem: errorText(failure) } } }, [yaml])
   const counts = useMemo(() => {
     const blocks = check.word ? [...eachBlock([...check.word.frontMatter, ...check.word.content])] : []
     const count = (kind: string) => blocks.filter((block) => block.kind === kind).length
@@ -90,7 +93,7 @@ export default function YamlToWordWorkspace({ incoming, unsaved }: { incoming: Y
   async function exportWord() {
     setBusy(true); setError(''); setNotice('')
     try {
-      const word = readYaml(bundle.yaml)
+      const word = readSource(bundle.yaml)
       const result = await renderWord({ ...word, images: new Map([...bundle.images, ...word.images]) }, template?.bytes ?? null, template?.name ?? 'template.docx', { placement, tableLook, frontMatter: includeFront })
       download(result.bytes, `${fileStem(bundle.name || word.title)}.docx`, DOCX_MIME)
       setNotices(result.notices); setNotice('Word document downloaded')
@@ -137,7 +140,7 @@ export default function YamlToWordWorkspace({ incoming, unsaved }: { incoming: Y
             <option value="auto">where the template's sample text is</option><option value="append">after everything in the template</option><option value="replace">in place of all template text</option></select></label>
           <label>Tables <select value={tableLook} onChange={(event) => setTableLook(event.target.value)}>
             <option value="auto">Match the template automatically</option>{info.tableLooks.map((look) => <option key={look.id} value={look.id}>{look.label}</option>)}</select></label>
-          {hasFront && <label><input type="checkbox" checked={includeFront} onChange={(event) => setFront(event.target.checked)} />Include front_matter from the YAML</label>}
+          {hasFront && <label><input type="checkbox" checked={includeFront} onChange={(event) => setFront(event.target.checked)} />Include {check.word?.apiCount ? 'the change log' : 'front_matter'} from the YAML</label>}
         </div>}
         {template && info && info.placeholders.length > 0 && <p className="wy-placeholders">Filled from the YAML: {info.placeholders.map((name) => <code key={name}>{`{{${name}}}`}</code>)}</p>}
       </section>
@@ -154,7 +157,7 @@ export default function YamlToWordWorkspace({ incoming, unsaved }: { incoming: Y
       <section className="wy-editor" aria-label="YAML editor">
         <div className="pane-toolbar"><h2><Code2 size={16} aria-hidden="true" />YAML</h2></div>
         <textarea className="source-editor" aria-label="YAML source" value={bundle.yaml} wrap="off" spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(event) => { unsaved.current = true; change({ yaml: event.target.value }) }} />
-        <div className="editor-footer"><span>{check.word ? counts : '-'}</span><span>{bundle.yaml.length.toLocaleString()} characters</span></div>
+        <div className="editor-footer"><span>{!check.word ? '-' : check.word.apiCount ? `OpenAPI / ${check.word.apiCount} APIs` : counts}</span><span>{bundle.yaml.length.toLocaleString()} characters</span></div>
       </section>
     </main>
   )

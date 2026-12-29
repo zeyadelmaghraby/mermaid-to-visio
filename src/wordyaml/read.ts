@@ -490,7 +490,7 @@ export async function readWord(bytes: ArrayBuffer | Uint8Array, name: string, op
   for (const element of core ? kids(core.documentElement) : []) if (CORE[element.localName] && element.textContent?.trim()) fields[CORE[element.localName]] = element.textContent.trim()
   for (const element of custom ? kids(custom.documentElement) : []) {
     const key = element.getAttribute('name') ?? '', value = element.textContent?.trim()
-    if (key && value && !/^(?:MSIP_|_|ContentTypeId|MediaService|TaxKeyword|xd_)/i.test(key)) fields[key] = value
+    if (key && value && !/^(?:MSIP_|_|ClassificationContentMarking|Order$|ContentTypeId|MediaService|TaxKeyword|xd_)/i.test(key)) fields[key] = value
   }
   const titleBlock = blocks.find((block) => block.kind === 'paragraph' && block.style?.toLowerCase() === 'title')
   const title = (titleBlock?.kind === 'paragraph' ? plainText(titleBlock.text).replace(/\s+/g, ' ').trim() : '')
