@@ -2,7 +2,8 @@
 
 A local-first team workspace converting Mermaid sequence diagrams and ER
 diagrams into native, editable Microsoft Visio `.vsdx` files, and Visio ERDs
-into the LLD field description (Word) or a conceptual diagram (Visio). Visio is not required for conversion;
+into the LLD field description (Word) or a conceptual diagram (Visio). It also
+converts Word documents to editable YAML and YAML back to Word with your own template. Visio is not required for conversion;
 Microsoft Visio is required to edit downloaded files in Visio.
 
 ## Run Locally
@@ -344,6 +345,67 @@ The masters, styles and themes are copied byte for byte from the conceptual
 template by `scripts/extract-conceptual-template.mjs` (SHA-256 checked); the
 template's own diagram is never read out.
 
+## Word → YAML and YAML → Word
+
+**Word → YAML** turns an existing `.docx` into readable YAML to work on;
+**YAML → Word** writes it back as a `.docx` with your own Word template. Both run
+in the browser (`src/wordyaml/`): no upload, no AI.
+
+1. **Word → YAML**: open a `.docx`. Headings, paragraphs, bold/italic/underline,
+   links, nested and numbered lists, tables (merged cells, header rows, widths,
+   shading), pictures, captions, code, contents lists, page breaks, landscape
+   sections and Arabic text are kept. With pictures the download is a ZIP
+   (`.yaml` + `media/`), or one YAML file with the pictures inside it.
+2. Edit the YAML in the app (**Edit and convert**) or in any editor.
+3. **YAML → Word**: open the YAML or ZIP, choose the template once (it is remembered
+   in this browser only, IndexedDB) and select **Download Word**.
+
+```yaml
+format: word-yaml/1
+title: Billing LLD
+fields: { author: Design Team, Version: "1.2" }   # fills {{author}} and {{Version}}
+content:
+  - heading: Introduction
+    level: 1
+  - paragraph: Uses **bold**, *italic*, <u>underline</u> and [links](https://example.com).
+  - list: [First, Second]
+    type: number            # bullet, number, outline (1.1), letter, roman
+  - table:
+      - [Field, Type]
+      - [Id, { text: bigint, shade: D9E2F3 }]   # also colspan, rowspan, align
+    header_rows: 1
+    widths: [40, 60]
+  - image: media/image1.png
+    width: 12cm
+  - orientation: landscape
+  - page_break: true
+```
+
+Mistakes are reported with their line number. Values stay as typed (`1.10`, `007`).
+
+**How the template is used**
+
+- Its styles, header, footer, page setup, cover and numbering are kept. Content
+  replaces a `{{content}}` paragraph if there is one; otherwise everything from
+  the template's first heading on is treated as sample text and replaced.
+- `{{title}}`, `{{date}}` and `{{any field}}` are filled in the body, headers and
+  footers, as are Title/Subject/Author content controls and document-property fields.
+- Tables copy the look of the template's first sample table; bullets, numbers and
+  the body text style are also taken from its sample text.
+- Contents lists show the new headings. Word asks to update fields on opening:
+  choose **Yes** to get the page numbers.
+- `front_matter` (everything before the document's first heading) is skipped when
+  the template has its own cover; a checkbox includes it.
+
+**Limits, reported in the app when they apply**: headers/footers and comments are not
+converted; tracked changes are accepted; text boxes move into the flow; footnotes become
+`[Note: ...]`; equations become plain text; charts, SmartArt and shapes without text are
+left out; embedded Visio/Excel objects keep only their picture. Empty paragraphs are
+dropped. Old `.doc`, password-protected and macro-enabled template files are refused.
+Limit: 50 MB per file.
+
+## Privacy And Hosting
+
 Parsing and conversion run in the browser: no AI calls, diagram uploads,
 analytics, automatic source persistence or external fonts. Reloading discards
 unsaved source. Input is restricted and SVG/CSS filtered before display.
@@ -383,13 +445,13 @@ nonblank images, desktop/mobile layouts and the ER sample download. Mermaid is
 pinned because its sequence and ER DBs are version-specific. KaTeX is overridden to patched 0.18.2;
 rerun tests when updating these dependencies.
 
-Latest results (Node 22.23): 93 committed unit tests (sequence, ER,
-ERD → Word and ERD → Conceptual) plus 3 local Billing ERD acceptance tests (the
+Latest results (Node 22.23): 117 committed unit tests (sequence, ER,
+ERD → Word, ERD → Conceptual and Word ↔ YAML) plus 3 local Billing ERD acceptance tests (the
 `schema.expected.json` comparison is skipped until that golden file is added),
-lint, `tsc -b` and `vite build` all pass; the 16 browser workflows (2 of them use the local Billing ERD), including
+lint, `tsc -b` and `vite build` all pass; the 22 browser workflows (2 of them use the local Billing ERD), including
 a check that no request leaves the app, pass in Chrome (Edge was not available
-for these runs). No dependencies have changed
-since the earlier zero-finding audit.
+for these runs). The `yaml` package was added for
+Word ↔ YAML.
 
 The sample `samples/CreateBillRequest.vsdx` contains:
 
